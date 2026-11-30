@@ -231,7 +231,7 @@ expect_refusal "a Mega-CD state with a cartridge" "give the disc's .cue" \
 expect_refusal "a Mega Drive state with a disc" "not a Mega-CD one" \
   PPU_DUMP_BIOS="$work/bios.bin" "$wrapper" "$work/disc/game.cue" "$fixture" 1 "$work/refused"
 expect_refusal "a missing state" "no such file" "$wrapper" "$work/test.md" "$work/none.state" 1 "$work/refused"
-expect_refusal "a GST state" "isn't a Genesis Plus GX state" "$wrapper" "$work/test.md" "$gst" 1 "$work/refused"
+expect_refusal "a GST state" "dump cartridges with the game harness" "$wrapper" "$work/test.md" "$gst" 1 "$work/refused"
 expect_refusal "PPU_DUMP_BIOS for a cartridge" "only for Sega CD games" \
   PPU_DUMP_BIOS="$work/bios.bin" "$wrapper" "$work/test.md" "$fixture" 1 "$work/refused"
 expect_refusal "a .cue without PPU_DUMP_BIOS" "needs PPU_DUMP_BIOS" \

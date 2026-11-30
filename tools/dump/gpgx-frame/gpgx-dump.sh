@@ -81,15 +81,13 @@ esac
 work=$(mktemp -d "${TMPDIR:-/tmp}/gpgx-dump.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 
-# The state must be one the extractor reads (which also catches a truncated one), and one this
-# core loads: a Genesis Plus GX state, not a GST one, and for the Sega CD, saved with the CD part
-# laid out as current builds do (an older build's loads misread, without an error).
+# The state must be one the extractor reads, which is a Genesis Plus GX state (it refuses GST
+# ones and catches a truncated one), and one this core loads: for the Sega CD, saved with the CD
+# part laid out as current builds do (an older build's loads misread, without an error).
 if ! racket "$extractor" "$state" "$work/input" >"$work/input.txt" 2>&1; then
   cat "$work/input.txt" >&2
   fail "can't read the state $state"
 fi
-grep -q 'Genesis Plus GX' "$work/input.txt" ||
-  fail "$state isn't a Genesis Plus GX state (the extractor read: $(head -n 1 "$work/input.txt"))"
 if grep -q 'Mega-CD' "$work/input.txt" && ! grep -q 'laid out as GPGX builds since Feb 2024' "$work/input.txt"; then
   fail "$state is a Mega-CD state from an older Genesis Plus GX build, which this core can't load: $(grep 'Mega-CD' "$work/input.txt")"
 fi

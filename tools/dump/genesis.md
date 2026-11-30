@@ -1,7 +1,14 @@
-# Genesis (Mega Drive) dumps from a savestate
+# Genesis (Mega Drive) and Sega CD dumps
 
-`genesis-savestate.rkt` pulls the VDP's memory and registers out of an emulator savestate and
-writes them as the files a Genesis game program loads:
+**Cartridges are dumped with the game harness's `gth dump`**
+([game-transformer-harness](https://github.com/zach-youssef/game-transformer-harness),
+`docs/dump.md`): it replays a recording to a frame on the harness's pinned Genesis Plus GX fork
+(or runs a ROM from power-on) and writes the output files below with the frame's screenshot. See
+[README.md](README.md) for which tool dumps which system. The tools on this page stay for the
+Sega CD until the harness dumps its word RAM and ASIC state, and for Genesis Plus GX states.
+
+`genesis-savestate.rkt` pulls the VDP's memory and registers out of a Genesis Plus GX savestate
+and writes them as the files a Genesis game program loads:
 
     racket tools/dump/genesis-savestate.rkt <savestate> <out-dir>
 
@@ -58,13 +65,14 @@ and reg 5 bit 0 in H40), so a consumer computing those addresses must mask them 
 
 ## Taking a savestate
 
+For a cartridge, don't: record the game in the harness and dump the frame with `gth dump`
+(above). A savestate is for the Sega CD, or for a Genesis Plus GX state you already have. GST
+states (Gens, Kega Fusion, Genecyst, BlastEm) aren't read any more: the tool refuses them and
+says to use `gth dump`.
+
 Pick a static moment (a title screen, a paused game) so the savestate and the emulator's
 screenshot show the same frame.
 
-- **BlastEm** (free, macOS, Linux, Windows), the one used for the test fixture. In `blastem.cfg`'s
-  `ui` section, set `state_format gst` (its native format isn't supported). The `` ` `` key saves
-  the current slot (`slot_<n>.gst` in the game's save directory) and `p` takes a screenshot.
-- **Gens, Kega Fusion, Genecyst**: their `.gs0` to `.gs9` files are GST, the same format.
 - **Genesis Plus GX** 1.7.5 or 1.7.6 (the version string at the start of its states, unchanged
   since 2013): the core's own state, as the libretro core's `retro_serialize` writes it. In
   RetroArch, turn off savestate compression (Settings > Saving) first; its uncompressed container
@@ -111,8 +119,7 @@ screenshots do. Shadow and highlight levels come through the same way.
 The script exits with 2, before running the core or writing anything, for frame 0 (also written
 `00`: use the extractor and the emulator's screenshot), a frame that isn't a whole number from 1
 to 1000000 written without leading zeros, a missing file, a game path over 255 bytes (the core
-truncates longer ones), a state the extractor can't read or that isn't a Genesis Plus GX state
-(GST states from BlastEm or Gens can't be run on), a Mega-CD state with a cartridge or a Mega Drive
+truncates longer ones), a state the extractor can't read (a GST state among them), a Mega-CD state with a cartridge or a Mega Drive
 state with a disc, and the Sega CD cases below. It exits with 1 if the core fails.
 
 `gpgx-frame/build.sh` builds the core and the frontend into `build/gpgx-frame` on first use (a few
@@ -144,11 +151,6 @@ it's checked by hand with a real BIOS, disc and state (run it for frames 1 and 2
 the screenshots match the game and that the state after frame 1, run one frame, gives frame 2).
 
 ## The formats
-
-**GST** (fixed offsets; Gens' `save.cpp` and BlastEm's `gst.c` agree): `"GST"` at 0, then the 24
-VDP registers at `0xFA`, CRAM as 64 little-endian words at `0x112`, VSRAM as 40 little-endian
-words at `0x192`, and VRAM at `0x12478` in VDP address order. Genecyst, Kega and BlastEm files are
-`0x22478` bytes; Gens appends more, which is ignored.
 
 **Genesis Plus GX** (`state_save()` in `core/state.c`, Mega Drive mode, little-endian host): the
 16-byte version string, 68K RAM (`0x10000`), Z80 RAM (`0x2000`), `zstate` (1), `zbank` (4),
@@ -217,18 +219,19 @@ CDC counters and the CDC RAM bytes the other layouts read are all zero (no CD da
 ## Tests
 
 `make test-tools` (or `raco test tools/dump`; CI runs it as its own step, `make test` does not) checks the extractor on
-two real savestates of the same ROM, `test/genesis-test-rom.rkt`: a tiny hand-assembled ROM of our
-own (freely redistributable; the ROM itself isn't committed) that writes known, byte-asymmetric
+a real savestate of `test/genesis-test-rom.rkt`'s ROM: a tiny hand-assembled ROM of our own
+(freely redistributable; the ROM itself isn't committed) that writes known, byte-asymmetric
 patterns to all 24 registers, VRAM, CRAM and VSRAM, then loops. The tests check every extracted
-byte against the patterns, plus RetroArch's container, truncated files, other formats and a
-non-Mega-Drive mode, and that the command line writes the files or exits non-zero.
+byte against the patterns, plus RetroArch's container, truncated files, other formats (a GST
+state among them) and a non-Mega-Drive mode, and that the command line writes the files or exits
+non-zero.
 
-- `test/genesis-test.gs0`: BlastEm (the libretro/blastem mirror at `ab74365`), GST, after 30
-  frames. BlastEm has no command-line save, so a local build was patched to save a GST when its
-  headless `-b <frames>` run ends.
 - `test/genesis-test.gpgx-state`: Genesis Plus GX 1.7.6 (the libretro core at `60bee4c`) after 30
   frames, from a minimal libretro frontend that loads the ROM, calls `retro_run` 30 times and
   writes `retro_serialize`.
+- `test/genesis-test.gs0`: BlastEm (the libretro/blastem mirror at `ab74365`), GST, after 30
+  frames, from a local build patched to save a GST when its headless `-b <frames>` run ends. It's
+  kept as the GST state the extractor, the frontend and `gpgx-dump.sh` must refuse.
 
 To remake the ROM: `racket tools/dump/test/genesis-test-rom.rkt test.bin`. Its animated variant
 (`--animated`), for gpgx-frame's check, writes a new colour to CRAM entry 1 at the start of every

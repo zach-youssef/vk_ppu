@@ -1,7 +1,9 @@
 #lang racket/base
-;; Extracts the Mega Drive (Genesis) VDP's memory and registers from an emulator savestate, in the
-;; VDP's own big-endian order, for a Genesis game program to load. See genesis.md beside this file
-;; for the formats, the output files' layout and how to take a savestate.
+;; Extracts the Mega Drive (Genesis) VDP's memory and registers from a Genesis Plus GX savestate,
+;; in the VDP's own big-endian order, for a Genesis game program to load. See genesis.md beside
+;; this file for the formats, the output files' layout and how to take a savestate. Cartridge
+;; dumps come from the game harness's `gth dump` (README.md); this tool stays for gpgx-dump.sh
+;; and the Mega-CD until the harness dumps Sega CD frames.
 ;;
 ;;   racket tools/dump/genesis-savestate.rkt <savestate> <out-dir>
 ;;
@@ -20,21 +22,12 @@
     (vsram "vsram.bin" 80)
     (registers "registers.bin" 24)))
 
-;; Written as well for a Mega-CD state (Genesis Plus GX only; GST has no Mega-CD part)
+;; Written as well for a Mega-CD state
 (define megacd-output-files
   '((wordram "wordram.bin" 262144)
     (asic "asic.bin" 56)))
 
 ;; ---------------------------------------------------------------------------------------------
-;; Gens, Kega Fusion, Genecyst and BlastEm (ui.state_format gst): the GST layout, at fixed offsets.
-;; VRAM is in VDP address order; CRAM and VSRAM are little-endian words; the 68K and Z80 parts
-;; aren't read.
-(define gst-registers #xFA)
-(define gst-cram #x112)
-(define gst-vsram #x192)
-(define gst-vram #x12478)
-(define gst-min-size #x22478) ; Genecyst, Kega and BlastEm; Gens appends more after it
-
 ;; Genesis Plus GX 1.7.5 and 1.7.6 (2013 to now, as in OpenEmu and RetroArch), Mega Drive mode:
 ;; the core's state_save(), in the host's (little-endian) byte order. VRAM is stored as host
 ;; words, so each pair of bytes is swapped; CRAM is packed to 9 bits, BBBGGGRRR; VSRAM is 64
@@ -165,13 +158,6 @@
     (fail "~a savestate is ~a bytes, shorter than the ~a its layout needs (truncated?)"
           name (bytes-length data) min-size)))
 
-(define (extract-gst data)
-  (check-size data gst-min-size "the GST")
-  (hasheq 'vram (subbytes data gst-vram (+ gst-vram #x10000))
-          'cram (words data gst-cram 64 le-word)
-          'vsram (words data gst-vsram 40 le-word)
-          'registers (subbytes data gst-registers (+ gst-registers 24))))
-
 ;; BBBGGGRRR to the bus format the 68K writes, 0000BBB0GGG0RRR0
 (define (unpack-gpgx-color c)
   (bitwise-ior (arithmetic-shift (bitwise-and c #x1C0) 3)
@@ -280,7 +266,8 @@
 (define (extract-savestate data)
   (define-values (name memory)
     (cond
-      [(prefix? data #"GST") (values "GST (Gens, Kega Fusion, BlastEm)" (extract-gst data))]
+      [(prefix? data #"GST")
+       (fail "GST savestates (Gens, Kega Fusion, Genecyst, BlastEm) aren't read any more: dump cartridges with the game harness's `gth dump` (README.md), or save a Genesis Plus GX state")]
       [(for/or ([v (in-list gpgx-versions)]) (and (prefix? data v) v))
        => (λ (v) (values (format "Genesis Plus GX (~a)" v) (extract-gpgx data)))]
       [(prefix? data #"GENPLUS-GX")
@@ -292,8 +279,8 @@
       [(prefix? data #"#RZIPv")
        (fail "the savestate is compressed: turn off RetroArch's savestate compression (Settings > Saving > Savestate Compression) and save again")]
       [(prefix? data #"BLSTSZ")
-       (fail "this is BlastEm's native savestate: set `state_format gst` in the ui section of blastem.cfg and save again")]
-      [else (fail "not a savestate this tool reads (GST, or Genesis Plus GX ~a)" gpgx-versions)]))
+       (fail "this is BlastEm's native savestate, which this tool doesn't read: dump cartridges with the game harness's `gth dump` (README.md), or save a Genesis Plus GX state")]
+      [else (fail "not a savestate this tool reads (Genesis Plus GX ~a)" gpgx-versions)]))
   (check-mode-5 (hash-ref memory 'registers))
   (values name memory))
 

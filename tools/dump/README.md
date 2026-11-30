@@ -4,11 +4,31 @@ These tools take the memory dumps and reference screenshots that the tests rende
 dumps a single frame: the video memory, the registers that the frame's lines were drawn with, and
 the emulator's own picture of that frame.
 
-- SNES, PC Engine and PC Engine CD: `mesen-dump.lua`, a [Mesen 2](https://www.mesen.ca) script
-  (described below).
-- Genesis and Sega CD: `genesis-savestate.rkt` for the moment a savestate holds, and
-  `gpgx-frame/gpgx-dump.sh`, which runs the Genesis Plus GX libretro core headless for frames
-  after it; see [genesis.md](genesis.md).
+| System | Tool |
+| --- | --- |
+| Genesis cartridges | the game harness's `gth dump` (below) |
+| PC Engine HuCards | `gth dump`; `mesen-dump.lua` for a frame that changes registers mid-frame (below) |
+| Sega CD | `genesis-savestate.rkt` and `gpgx-frame/gpgx-dump.sh` ([genesis.md](genesis.md)), until the harness dumps Sega CD frames |
+| PC Engine CD, SNES | `mesen-dump.lua`, a [Mesen 2](https://www.mesen.ca) script (below) |
+| NES | `gth dump`, once ppu renders NES frames (plan V5) |
+
+## `gth dump` (Genesis and PC Engine cartridges)
+
+[game-transformer-harness](https://github.com/zach-youssef/game-transformer-harness) runs
+libretro cores at pinned builds of its own forks, records play, and replays a recording
+deterministically. Its `gth dump` command replays a recording to a frame (or runs a ROM from
+power-on, for test ROMs) and writes this directory's file layouts: Genesis ones as in
+[genesis.md](genesis.md), PC Engine ones as in "PC Engine" below, with `screenshot.png` (the
+core's own frame) and `info.txt`. Its `docs/dump.md` is the interface: the command line, every
+key of `info.txt`, and where its files differ from these tools'. In short:
+
+- Memory and registers are the frame's end values (`perLine=no` in `info.txt`), so a frame that
+  changes registers or palette mid-frame (a raster split) shows only its final values, and no
+  palette writes file is written. Use Mesen for such a PC Engine frame.
+- PC Engine `registers.bin` has a row per screenshot row. `gth dump` sets pce_fast's framing to
+  Mesen's (242 rows from VDC line 14), so rows line up with Mesen dumps.
+- `--scan` writes per-frame counters (sprites, H40, hscroll mode, window, raster interrupt) to
+  pick frames from a recording.
 
 ## Games, BIOS files and licensing
 
@@ -17,7 +37,8 @@ inputs, caches or artifacts): they stay in a folder of their own outside the rep
 tools on test ROMs written for them (`test/`) and on made-up files. What a game's scene commits
 is what the dump tools write from them: the frame's video memory, its registers and the
 emulator's screenshot. Emulator cores are built or downloaded from their own projects, pinned
-(Mesen by its release's checksum, Genesis Plus GX by its commit), and only run, never copied in.
+(Mesen by its release's checksum, Genesis Plus GX by its commit, the harness's cores by the
+SHA-256 in its `cores.lock`), and only run, never copied in.
 
 Keep that folder in one subfolder per system, with BIOS files apart:
 
