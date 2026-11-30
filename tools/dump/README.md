@@ -30,6 +30,52 @@ key of `info.txt`, and where its files differ from these tools'. In short:
 - `--scan` writes per-frame counters (sprites, H40, hscroll mode, window, raster interrupt) to
   pick frames from a recording.
 
+`tools/dump/test/harness-check.sh` checks it in CI ("Checking `gth dump`" below).
+
+### Checking `gth dump`
+
+```sh
+GTH=/path/to/gth GTH_DATA=/path/to/data tools/dump/test/harness-check.sh [work-dir]
+```
+
+It builds the Genesis test ROM (`test/genesis-test-rom.rkt`, plain and `--animated`) and the PC
+Engine one (`test/pce-test.s`, as in "Checking the script" below), dumps them with `gth dump
+--rom` and checks the dumps with `test/check.py gth-genesis` and `gth-pce`:
+
+- `info.txt`: the console, the core, a pinned build (`pin`), `perLine=no`, no warnings, and for
+  the PC Engine the framing options, `firstLine=14`, 242 rows of 32 bytes.
+- Genesis: every byte of VRAM, CRAM, VSRAM and the 24 registers against the ROM's patterns (the
+  animated ROM's CRAM entry 1 aside), and a 320x224 screenshot in CRAM's colours only (Genesis
+  Plus GX's 5- and 6-bit widening), at least 16 of them. The animated ROM's CRAM must differ
+  between frames 30 and 31.
+- PC Engine: what holds at the frame's end (the raster handler's `BXR` and `BYR`, the vertical
+  blank's VRAM, colour and SAT writes, all from this frame's counter), every register row, blank
+  rows outside the display, and the screenshot's edges against the scroll each line was drawn
+  with: the counter's until line 100, the raster split's from it. The tile-row check leaves out
+  the boundary between lines 100 and 101: pce_fast applies the handler's `BYR` at line 100 only
+  when its write beats the line's render point, which varies with the frame (Mesen always does),
+  and draws line 101 from `Y = 1` (Mesen: 2). The script checks frames 10 to 18 for this.
+- That a screenshot from another frame fails both checks.
+
+GTH_DATA is a harness data directory with the cores fetched. From a checkout of
+[game-transformer-harness](https://github.com/zach-youssef/game-transformer-harness) at the
+commit CI pins (`HARNESS_SHA` in `.github/workflows/test.yml`), with rustup, uv and Racket:
+
+```sh
+uv sync --locked && uv run --locked maturin develop --uv --locked
+.venv/bin/gth cores fetch data   # or, for the two cores the check runs only:
+# .venv/bin/python -I /path/to/ppu/tools/dump/test/gth-fetch-cores.py data genesis_plus_gx mednafen_pce_fast
+GTH=$PWD/.venv/bin/gth GTH_DATA=$PWD/data /path/to/ppu/tools/dump/test/harness-check.sh
+```
+
+CI runs it on every commit in each commit's `harness dump check` job, beside its `test` job, on
+Ubuntu 24.04 with cc65 from apt; the commit's `test` status needs both. It fetches only the
+cores it runs, with `test/gth-fetch-cores.py`: `gth cores fetch` loads every core in the lock,
+and the harness builds them on `ubuntu-latest`, so a core rebuilt on a newer Ubuntu (fbneo, on
+26.04) doesn't load on 24.04. A commit without the check (from before it) shows its job green
+with a notice that it was skipped. To move CI to a newer
+harness, change `HARNESS_SHA` (and the uv version, if the harness's changed).
+
 ## Games, BIOS files and licensing
 
 ROMs, disc images, BIOS files and savestates are never committed, and never uploaded to CI (as

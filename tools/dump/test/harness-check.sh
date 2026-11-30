@@ -1,0 +1,76 @@
+#!/bin/sh
+# Dumps ppu's test ROMs with the game harness's `gth dump --rom` on its pinned cores, and checks
+# the dumps (see ../README.md, "Checking `gth dump`").
+#
+#   GTH=/path/to/gth GTH_DATA=/path/to/data tools/dump/test/harness-check.sh [work-dir]
+#
+# GTH_DATA is a harness data directory with genesis_plus_gx and mednafen_pce_fast fetched (`gth
+# cores fetch DATA`, or gth-fetch-cores.py for those two only). Needs Racket, ca65/ld65 (cc65)
+# and python3. The ROMs and dumps go to work-dir (default: a new temporary directory, removed on
+# success).
+set -eu
+
+: "${GTH:?set GTH to the gth executable of the game harness}"
+: "${GTH_DATA:?set GTH_DATA to a harness data directory with the cores fetched}"
+here="$(cd "$(dirname "$0")" && pwd)"
+if [ $# -ge 1 ]; then
+  work=$1
+  mkdir -p "$work"
+  keep=1
+else
+  work=$(mktemp -d "${TMPDIR:-/tmp}/harness-dump-check.XXXXXX")
+  keep=0
+fi
+
+fail() { echo "$0: $*" >&2; exit 1; }
+# dump ROM CORE FRAMES OUT
+dump() {
+  if ! "$GTH" dump "$GTH_DATA" --rom "$1" --core "$2" --frames "$3" --out "$4" >"$4.log" 2>&1; then
+    cat "$4.log" >&2
+    fail "gth dump of $1 at frame $3 failed"
+  fi
+}
+
+racket "$here/genesis-test-rom.rkt" "$work/genesis-test.md"
+racket "$here/genesis-test-rom.rkt" --animated "$work/genesis-animated.md"
+ca65 -o "$work/pce.o" "$here/pce-test.s"
+ld65 -C "$here/pce-test.cfg" -o "$work/pce-test.pce" "$work/pce.o"
+
+# The Genesis ROM writes its patterns over its first frames (all written by frame 15), then loops.
+dump "$work/genesis-test.md" genesis_plus_gx 30 "$work/genesis"
+python3 -I "$here/check.py" gth-genesis "$work/genesis"
+
+# The animated ROM changes CRAM entry 1 every frame, so two frames' dumps must differ there, and
+# each screenshot must use its own frame's colours (check.py).
+for n in 30 31; do
+  dump "$work/genesis-animated.md" genesis_plus_gx $n "$work/animated-$n"
+  python3 -I "$here/check.py" gth-genesis "$work/animated-$n"
+done
+! cmp -s "$work/animated-30/cram.bin" "$work/animated-31/cram.bin" ||
+  fail "the animated ROM's CRAM is the same at frames 30 and 31"
+
+# PC Engine: frame 10, as for Mesen (check.sh); gth dump sets pce_fast's framing itself. Frames
+# 10 to 18 cover both of pce_fast's line-100 timings of the raster handler's BYR write (check.py).
+dump "$work/pce-test.pce" mednafen_pce_fast 10 "$work/pce"
+python3 -I "$here/check.py" gth-pce "$work/pce"
+for n in 11 12 13 14 15 16 17 18; do
+  dump "$work/pce-test.pce" mednafen_pce_fast $n "$work/pce-$n"
+  python3 -I "$here/check.py" gth-pce "$work/pce-$n"
+done
+
+# The checks must catch a screenshot from another frame: the PC Engine checkerboard moves by a
+# pixel a frame, and the animated ROM's colour changes.
+rm -rf "$work/pce-mixed" "$work/animated-mixed"
+cp -r "$work/pce" "$work/pce-mixed"
+cp "$work/pce-13/screenshot.png" "$work/pce-mixed/"
+if python3 -I "$here/check.py" gth-pce "$work/pce-mixed" >/dev/null 2>&1; then
+  fail "check.py gth-pce passed a frame-13 screenshot with frame-10 memory"
+fi
+cp -r "$work/animated-31" "$work/animated-mixed"
+cp "$work/animated-30/screenshot.png" "$work/animated-mixed/"
+if python3 -I "$here/check.py" gth-genesis "$work/animated-mixed" >/dev/null 2>&1; then
+  fail "check.py gth-genesis passed a frame-30 screenshot with frame-31 memory"
+fi
+
+[ $keep = 1 ] || rm -rf "$work"
+echo "all harness dump checks passed"

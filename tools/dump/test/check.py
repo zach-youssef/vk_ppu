@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
-"""Checks dumps of the test ROMs made by mesen-dump.lua (run by check.sh).
+"""Checks dumps of the test ROMs: made by mesen-dump.lua (snes, pce; run by check.sh), or by the
+game harness's `gth dump --rom` (gth-genesis, gth-pce; run by harness-check.sh).
 
     check.py snes <dump-dir>
     check.py pce <dump-dir>
+    check.py gth-genesis <dump-dir>
+    check.py gth-pce <dump-dir>
 
-The expected values follow from what snes-test.s and pce-test.s write; see their header comments.
+The expected values follow from what snes-test.s, pce-test.s and genesis-test-rom.rkt write; see
+their header comments. A `gth dump` holds the memory and registers at the frame's end, so the
+gth modes check only what holds then (the harness's docs/dump.md, "Where these differ").
 """
 
 import struct
@@ -277,11 +282,140 @@ def check_pce(directory):
                      lambda y: regs[y]["SCROLL_Y"] % 8 == 0)
 
 
+# gth dump (harness-check.sh). Both modes check info.txt's common keys: the core, a pinned build,
+# frame-end values, no warnings.
+def gth_info(directory, console, core):
+    meta = info(directory)
+    expect("console", meta.get("console"), [console])
+    expect("core", meta.get("core"), [core])
+    expect("pin is the cores.lock build", meta.get("pin", ["unpinned"])[0] not in ("", "unpinned"), True)
+    expect("perLine", meta.get("perLine"), ["no"])
+    expect("warnings", meta.get("warning"), None)
+    return meta
+
+
+def genesis_word(data, i):
+    return data[2 * i] << 8 | data[2 * i + 1]
+
+
+def genesis_colours(cram):
+    """The 64 CRAM colours as Genesis Plus GX outputs them: a normal channel c (0-7) is the
+    4-bit level 2c, in RGB565 as 5 bits (level << 1 | level >> 3) or 6 bits (level << 2 |
+    level >> 2), widened to 8 bits by repeating the top bits."""
+    def five(c):
+        level = c << 1
+        v = level << 1 | level >> 3
+        return v << 3 | v >> 2
+
+    def six(c):
+        level = c << 1
+        v = level << 2 | level >> 2
+        return v << 2 | v >> 4
+
+    colours = set()
+    for i in range(64):
+        word = genesis_word(cram, i)  # 0000 BBB0 GGG0 RRR0
+        colours.add((five((word >> 1) & 7), six((word >> 5) & 7), five((word >> 9) & 7)))
+    return colours
+
+
+# The registers genesis-test-rom.rkt writes (test-registers there)
+GENESIS_REGISTERS = bytes([0x04, 0x44, 0x30, 0x3C, 0x07, 0x6C, 0x00, 0x21, 0x00, 0x00, 0xDF, 0x03,
+                           0x81, 0x34, 0x00, 0x02, 0x11, 0x8A, 0x9C, 0x12, 0x34, 0x56, 0x78, 0x1A])
+
+
+def check_gth_genesis(directory):
+    """genesis-test-rom.rkt's ROM, or its --animated variant, which differs only in CRAM entry 1
+    (any value; harness-check.sh compares two frames of it)."""
+    gth_info(directory, "Genesis", "genesis_plus_gx")
+    vram, cram = read(directory, "vram.bin"), read(directory, "cram.bin")
+    vsram, registers = read(directory, "vsram.bin"), read(directory, "registers.bin")
+    expect("vram.bin", vram, b"".join(((i * 0x0103) & 0xFFFF).to_bytes(2, "big") for i in range(32768)))
+    expected_cram = [(i * 0x0246) & 0x0EEE for i in range(64)]
+    expect("cram.bin size", len(cram), 128)
+    expect("cram.bin (all but entry 1)", [genesis_word(cram, i) for i in range(64) if i != 1],
+           [w for i, w in enumerate(expected_cram) if i != 1])
+    expect("vsram.bin", vsram, b"".join(((i * 0x0135) & 0x07FF).to_bytes(2, "big") for i in range(40)))
+    expect("registers.bin", registers, GENESIS_REGISTERS)
+    width, height, image = png(read(directory, "screenshot.png"))
+    expect("screenshot size", (width, height), (320, 224))
+    palette = genesis_colours(cram)
+    stray = sorted({p for row in image for p in row} - palette)
+    expect("screenshot colours not in CRAM", stray[:5], [])
+    # The ROM's tiles draw from every palette line: a blank or one-colour frame isn't it
+    used = len({p for row in image for p in row})
+    expect("at least 16 colours in the screenshot", used >= 16, True)
+
+
+def check_gth_pce(directory):
+    """pce-test.s at the frame's end: after the raster handler (BXR = c + 12, BYR = 0) and the
+    vertical-blank uploads. The screenshot is drawn line by line, so its scroll changes at line
+    100, which the register rows (all frame-end values) don't show."""
+    meta = gth_info(directory, "PC Engine", "mednafen_pce_fast")
+    expect("framing options", meta.get("coreOptions"),
+           ["pce_fast_initial_scanline=0,pce_fast_last_scanline=241"])
+    expect("firstLine, rows, rowBytes", [meta.get(k) for k in ("firstLine", "rows", "rowBytes")],
+           [["14"], ["242"], ["32"]])
+    vram, palette = read(directory, "vram.bin"), read(directory, "palette.bin")
+    sat = read(directory, "sat.bin")
+    expect("sizes", (len(vram), len(palette), len(sat)), (65536, 1024, 512))
+    c = vram[0xE000]
+    expect("frame counter is running", c >= 3, True)
+    # $7000 and colour 100 from vertical blank, and the raster handler's $7001, all this frame's
+    expect("VRAM words $7000-$7001", vram[0xE000:0xE004], bytes([c] * 4))
+    expect("VRAM word $7002", vram[0xE004:0xE006], bytes([c, c]))
+    expect("colour 100", palette[200:202], bytes([c, 0]))
+    # The raster swap of colour 3, undone through MPR1 by the end of the frame
+    expect("colour 3", palette[6:8], struct.pack("<H", 0x0007))
+    expect("SAT sprite 0 nonzero", any(sat[0:8]), True)
+
+    regs = rows(read(directory, "registers.bin"), PCE_REGISTERS)
+    expect("rows", len(regs), 242)
+    if len(regs) != 242:
+        return
+    first = next((i for i, row in enumerate(regs) if row["FLAGS"] & 8), None)
+    expect("first displayed row", first, 14)
+    if first is None:
+        return
+    for i, row in enumerate(regs):
+        shown = first <= i < first + 224
+        line = i - first if shown else 0
+        for name, value in (("CR", 0x10DF), ("RCR", 164), ("BXR", c + 12), ("BYR", 0), ("MWR", 0xD9),
+                            ("HSR", 0x0202), ("HDR", 0x031F), ("VPR", 0x1A02), ("VDW", 0xDF),
+                            ("VCR", 0x03), ("SCROLL_X", c + 12), ("SCROLL_Y", line),
+                            ("FLAGS", 0x0B if shown else 0x03), ("LINE", line),
+                            ("MWR_LATCHED", 0xD9), ("VCE_CR", 0x84)):
+            expect(f"row {i} {name}", row[name], value)
+
+    width, height, image = png(read(directory, "screenshot.png"))
+    expect("screenshot size", (width, height), (256, 242))
+    if (width, height) != (256, 242):
+        return
+    expect("screenshot rows before the display are blank", edges(image[first - 1]), [])
+    expect("screenshot rows after the display are blank", edges(image[first + 224]), [])
+    # The scroll each line was drawn with, from what the ROM writes: c, then the raster split's
+    # from line 100. The checkerboard moves every frame, so this pairs the screenshot with this
+    # frame's counter. pce_fast (vdc.c) applies the handler's BXR at line 100, but its BYR there
+    # only if the LSB write beats line 100's render point, which depends on the frame's interrupt
+    # latency; the MSB write latches BYR again, so line 101 is drawn from Y = 1 on every frame
+    # (Mesen 2.1.1 draws from Y = 1 at line 100: check_pce's SCROLL_Y). The cores differ, not the
+    # dumps, so the line 100/101 boundary is left out of the tile-row check.
+    scroll_x = [c + 12 if i - first >= 100 else c for i in range(242)]
+    scroll_y = [i - first - 100 if i - first >= 101 else i - first + c for i in range(242)]
+    for y in (first, first + 50, first + 99, first + 100, first + 200):
+        expect(f"screenshot row {y} first edge", edges(image[y])[:1], [8 - scroll_x[y] % 8])
+    horizontal_edges(image, first, first + 99, scroll_x, lambda y: scroll_y[y] % 8 == 0)
+    horizontal_edges(image, first + 101, first + 223, scroll_x, lambda y: scroll_y[y] % 8 == 0)
+
+
+CHECKS = {"snes": check_snes, "pce": check_pce, "gth-genesis": check_gth_genesis, "gth-pce": check_gth_pce}
+
+
 def main():
-    if len(sys.argv) != 3 or sys.argv[1] not in ("snes", "pce"):
+    if len(sys.argv) != 3 or sys.argv[1] not in CHECKS:
         sys.exit(__doc__)
     try:
-        (check_snes if sys.argv[1] == "snes" else check_pce)(sys.argv[2])
+        CHECKS[sys.argv[1]](sys.argv[2])
     except (OSError, ValueError) as e:
         failures.append(str(e))
     for f in failures[:20]:

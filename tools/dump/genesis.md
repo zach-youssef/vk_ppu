@@ -233,6 +233,8 @@ non-zero.
   frames, from a local build patched to save a GST when its headless `-b <frames>` run ends. It's
   kept as the GST state the extractor, the frontend and `gpgx-dump.sh` must refuse.
 
+The same ROM checks `gth dump` on the harness's real cores (README.md, "Checking `gth dump`").
+
 To remake the ROM: `racket tools/dump/test/genesis-test-rom.rkt test.bin`. Its animated variant
 (`--animated`), for gpgx-frame's check, writes a new colour to CRAM entry 1 at the start of every
 frame and is otherwise the same, so the fixtures run on into it.

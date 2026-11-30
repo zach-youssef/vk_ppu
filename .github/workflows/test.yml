@@ -2,9 +2,10 @@
 # natively on lavapipe with validation (including synchronization validation), and `make test-web`
 # under Node with Dawn (on lavapipe). It also runs the dump tools' tests: `make test-tools`, and the
 # Mesen dump check with Mesen 2's Linux release, and the Genesis Plus GX frame check (a pinned
-# build of the libretro core, run headless).
-# Each commit's job runs with a read-only token: ci.yml's pending and statuses jobs post its "test"
-# commit status from the job's conclusion (the job is named "test <sha>").
+# build of the libretro core, run headless). The harness dump check job runs `gth dump` (the game
+# harness, built from source at a pinned commit) on the test ROMs, beside the test job.
+# Each commit's jobs run with a read-only token: ci.yml's pending and statuses jobs post its "test"
+# commit status from the jobs' conclusions (named "test <sha>" and "harness dump check <sha>").
 name: test
 on:
   workflow_call:
@@ -161,3 +162,124 @@ jobs:
       - name: ccache statistics
         if: always()
         run: ccache -s
+
+  # Dumps the test ROMs with the game harness's `gth dump --rom` on its pinned cores and checks
+  # them (tools/dump/test/harness-check.sh). The harness is built from source at HARNESS_SHA (its
+  # docs/dump.md is the interface this checks): a Rust extension through maturin, with cargo's
+  # build cached by rust-cache (a few minutes cold, well under a minute warm). Commits from before
+  # the check existed skip it.
+  harness:
+    name: harness dump check ${{ matrix.sha }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        sha: ${{ fromJSON(inputs.commits) }}
+    env:
+      HARNESS_REPOSITORY: zach-youssef/game-transformer-harness
+      HARNESS_SHA: aba6aff3ad383a9588b03a5dc0747d44cc036923
+      # What the harness's CI sets: gth-py builds as an extension module, never linking libpython
+      PYO3_BUILD_EXTENSION_MODULE: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.sha }}
+          persist-credentials: false
+
+      - name: Is the check in this commit?
+        id: present
+        env:
+          GITHUB_SHA_CHECKED: ${{ matrix.sha }}
+        run: |
+          if [ -f tools/dump/test/harness-check.sh ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No tools/dump/test/harness-check.sh in $GITHUB_SHA_CHECKED: the harness dump check was skipped, not run"
+          fi
+
+      - uses: actions/checkout@v7
+        if: steps.present.outputs.present == 'true'
+        with:
+          repository: ${{ env.HARNESS_REPOSITORY }}
+          ref: ${{ env.HARNESS_SHA }}
+          path: .harness
+          persist-credentials: false
+
+      # The harness's build dependencies (its CI's), and cc65 for the PC Engine test ROM
+      - name: Install packages
+        if: steps.present.outputs.present == 'true'
+        timeout-minutes: 5
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends libasound2-dev libudev-dev cc65
+
+      - name: Install the harness's Rust toolchain (its rust-toolchain.toml)
+        if: steps.present.outputs.present == 'true'
+        working-directory: .harness
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+        if: steps.present.outputs.present == 'true'
+        with:
+          workspaces: .harness -> target
+          # Shared by every commit (the harness's pin, not ppu's commit, decides it); a branch
+          # reuses main's until it saves its own
+          shared-key: harness-${{ env.HARNESS_SHA }}
+
+      - uses: astral-sh/setup-uv@v10.4.0
+        if: steps.present.outputs.present == 'true'
+        with:
+          version: "0.13.10"  # the harness's (it wrote uv.lock); bump with HARNESS_SHA
+          enable-cache: true
+          cache-dependency-glob: .harness/uv.lock
+
+      - uses: Bogdanp/setup-racket@2466913449df77df2bad149d1f2fc4e1ea4795dd # v1.15
+        if: steps.present.outputs.present == 'true'
+        with:
+          version: "8.18"
+          distribution: minimal
+          variant: CS
+
+      # Cached on cores.lock: gth-fetch-cores.py downloads only a core that isn't there with the
+      # pinned SHA-256
+      - uses: actions/cache@v6
+        if: steps.present.outputs.present == 'true'
+        with:
+          path: ${{ runner.temp }}/gth-data/cores
+          key: gth-cores-${{ runner.os }}-${{ hashFiles('.harness/cores.lock') }}
+
+      - name: Build the harness and fetch its cores
+        id: gth
+        if: steps.present.outputs.present == 'true'
+        timeout-minutes: 15
+        working-directory: .harness
+        run: |
+          uv sync --locked
+          uv run --locked maturin develop --uv --locked
+          # Only the cores harness-check.sh runs: `gth cores fetch` loads every core in the lock,
+          # and a core built on a newer Ubuntu than this runner's (fbneo needs glibc 2.43, which
+          # ubuntu-26.04 has and 24.04 doesn't) fails it
+          .venv/bin/python -I "$GITHUB_WORKSPACE/tools/dump/test/gth-fetch-cores.py" "$RUNNER_TEMP/gth-data" \
+            genesis_plus_gx mednafen_pce_fast
+          echo "gth=$PWD/.venv/bin/gth" >> "$GITHUB_OUTPUT"
+
+      # The work directory keeps the test ROMs, the dumps and gth's logs, for a failure's review
+      - name: Harness dump check
+        id: harness-check
+        if: steps.gth.outputs.gth != ''
+        timeout-minutes: 3
+        env:
+          GTH: ${{ steps.gth.outputs.gth }}
+          GTH_DATA: ${{ runner.temp }}/gth-data
+        run: tools/dump/test/harness-check.sh "$RUNNER_TEMP/harness-check"
+
+      - name: Upload the harness dump check's work directory
+        if: ${{ failure() && steps.harness-check.outcome == 'failure' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: harness-check-${{ matrix.sha }}
+          path: ${{ runner.temp }}/harness-check
+          if-no-files-found: ignore

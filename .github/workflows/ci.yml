@@ -87,9 +87,10 @@ jobs:
       wrapper-repository: ${{ needs.commits.outputs.wrapper-repository }}
       wrapper-sha: ${{ needs.commits.outputs.wrapper-sha }}
 
-  # Posts each commit's test status from the conclusion of its job ("test / test <sha>") in this
-  # run: success and failure as they are, anything else (cancelled, timed out, skipped, never run,
-  # or unreadable) as an error, so no commit stays pending. Each call is tried three times, and a
+  # Posts each commit's test status from the conclusions of its jobs in this run ("test / test
+  # <sha>" and "test / harness dump check <sha>"): success when both succeeded, failure when
+  # either failed, anything else (cancelled, timed out, skipped, never run, or unreadable) as an
+  # error, so no commit stays pending. Each call is tried three times, and a
   # failure doesn't stop the other commits' statuses.
   statuses:
     needs: [commits, pending, test]
@@ -108,7 +109,8 @@ jobs:
         run: |
           failed=0 listed=1
           api() { for try in 1 2 3; do gh api "$@" && return; sleep 5; done; return 1; }
-          # The latest attempt of each of the run's jobs, the test ones named "test / test <sha>"
+          # The latest attempt of each of the run's jobs, each commit's named "test / test <sha>" and
+          # "test / harness dump check <sha>"
           if jobs=$(api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100" \
             --jq '.jobs[] | {name, conclusion, html_url}'); then
             jobs=$(jq -cs . <<< "$jobs")
@@ -119,7 +121,15 @@ jobs:
           for sha in $(jq -r '.[]' <<< "$COMMITS"); do
             if [[ ! $sha =~ ^[0-9a-f]{40}$ ]]; then echo "::error::Not a commit SHA: '$sha'"; failed=1; continue; fi
             job=$(jq -c --arg name "test / test $sha" 'map(select(.name == $name)) | last // {}' <<< "$jobs")
-            conclusion=$(jq -r '.conclusion // "missing"' <<< "$job")
+            harness=$(jq -c --arg name "test / harness dump check $sha" 'map(select(.name == $name)) | last // {}' <<< "$jobs")
+            # The two jobs' conclusions as one: a failure wins, then anything not a success (the
+            # status links to the job that decided it)
+            test_conclusion=$(jq -r '.conclusion // "missing"' <<< "$job")
+            harness_conclusion=$(jq -r '.conclusion // "missing"' <<< "$harness")
+            conclusion=$test_conclusion
+            if [ "$test_conclusion" = success ] || { [ "$harness_conclusion" = failure ] && [ "$test_conclusion" != failure ]; }; then
+              [ "$harness_conclusion" = success ] || { conclusion=$harness_conclusion job=$harness; }
+            fi
             [ "$listed" = 1 ] || conclusion=unreadable
             url=$(jq -r --arg run "$RUN_URL" '.html_url // $run' <<< "$job")
             case "$conclusion" in
@@ -129,7 +139,7 @@ jobs:
               unreadable) state=error description="Couldn't read its job's outcome" ;;
               *) state=error description="Not run ($conclusion)" ;;
             esac
-            echo "test $sha: $conclusion -> $state"
+            echo "test $sha: test $test_conclusion, harness $harness_conclusion -> $state"
             api "repos/$GITHUB_REPOSITORY/statuses/$sha" -f state=$state -f context=test \
               -f target_url="$url" -f description="$description" > /dev/null || failed=1
           done
