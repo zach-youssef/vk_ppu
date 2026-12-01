@@ -2,7 +2,7 @@
 
 Implemention of retro picture processing units (just NES for now) implemented as Vulkan compute pipelines.
 
-Everything is written in ZGAL, the shader and render graph language of my [Vulkan Wrapper](https://github.com/zach-youssef/zgal/tree/zgal) (a submodule in `external/zgal`): each system's PPU and each game's program (`<game>/<game>.zgal`), whose C++ and shaders the build generates. There's no C++ of its own.
+Everything is written in ZGAL, the shader and render graph language of my [Vulkan Wrapper](https://github.com/zoey-youssef/zgal/tree/zgal) (a submodule in `external/zgal`): each system's PPU and each game's program (`<game>/<game>.zgal`), whose C++ and shaders the build generates. There's no C++ of its own.
 
 # Systems
 

@@ -179,7 +179,7 @@ jobs:
       matrix:
         sha: ${{ fromJSON(inputs.commits) }}
     env:
-      HARNESS_REPOSITORY: zach-youssef/game-transformer-harness
+      HARNESS_REPOSITORY: zoey-youssef/game-transformer-harness
       HARNESS_SHA: 065b9fe56b64de95e2111515d2fef92328396194
       # What the harness's CI sets: gth-py builds as an extension module, never linking libpython
       PYO3_BUILD_EXTENSION_MODULE: "1"

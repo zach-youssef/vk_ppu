@@ -1,7 +1,7 @@
 # Genesis (Mega Drive) and Sega CD dumps
 
 **Cartridges are dumped with the game harness's `gth dump`**
-([game-transformer-harness](https://github.com/zach-youssef/game-transformer-harness),
+([game-transformer-harness](https://github.com/zoey-youssef/game-transformer-harness),
 `docs/dump.md`): it replays a recording to a frame on the harness's pinned Genesis Plus GX fork
 (or runs a ROM from power-on) and writes the output files below with the frame's screenshot. See
 [README.md](README.md) for which tool dumps which system. The tools on this page stay for the

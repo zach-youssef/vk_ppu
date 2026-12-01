@@ -14,7 +14,7 @@ the emulator's own picture of that frame.
 
 ## `gth dump` (Genesis and PC Engine cartridges)
 
-[game-transformer-harness](https://github.com/zach-youssef/game-transformer-harness) runs
+[game-transformer-harness](https://github.com/zoey-youssef/game-transformer-harness) runs
 libretro cores at pinned builds of its own forks, records play, and replays a recording
 deterministically. Its `gth dump` command replays a recording to a frame (or runs a ROM from
 power-on, for test ROMs) and writes this directory's file layouts: Genesis ones as in
@@ -58,7 +58,7 @@ Engine one (`test/pce-test.s`, as in "Checking the script" below), dumps them wi
 - That a screenshot from another frame fails both checks.
 
 GTH_DATA is a harness data directory with the cores fetched. From a checkout of
-[game-transformer-harness](https://github.com/zach-youssef/game-transformer-harness) at the
+[game-transformer-harness](https://github.com/zoey-youssef/game-transformer-harness) at the
 commit CI pins (`HARNESS_SHA` in `.github/workflows/test.yml`), with rustup, uv and Racket:
 
 ```sh
